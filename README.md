@@ -8,7 +8,6 @@ This binding adds support for the Geberit DuoFresh odour extraction and orientat
 The DuoFresh is the first supported device; support for other Geberit Bluetooth devices is planned.
 
 **Work in progress** - tested with a DuoFresh Automatic through an ESPHome Bluetooth proxy.
-The ESPHome binding must be a version that writes the notification descriptor (CCCD) itself; older versions never receive data from the device.
 
 ## Installation
 
