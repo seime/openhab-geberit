@@ -1,5 +1,7 @@
 # Geberit Bluetooth Binding for openHAB
 
+[<img src="logo.png" width="200" alt="Geberit"/>](https://www.geberit.com)
+
 [<img src="https://github.com/seime/support-me/blob/main/openHAB_workswith.png" alt="Works with openHAB" width=300>](https://www.openhab.org)
 
 [<img src="https://github.com/seime/support-me/blob/main/beer_me.png" alt="Buy me a beer" width=150>](https://buymeacoffee.com/arnes)
@@ -199,3 +201,4 @@ String WC_Diagnostics_PowerSupplyError "Power supply error [%s]" <error> { chann
 
 The Bluetooth protocol is based on the Home Assistant integration [dwd1/geberit_toilet](https://github.com/dwd1/geberit_toilet) (MIT license).
 This binding is not affiliated with or endorsed by Geberit.
+The Geberit name and logo are trademarks of Geberit and are used only to identify the supported devices.
