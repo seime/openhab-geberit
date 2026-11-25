@@ -1,0 +1,448 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<thing:thing-descriptions bindingId="bluetooth"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:thing="https://openhab.org/schemas/thing-description/v1.0.0"
+	xsi:schemaLocation="https://openhab.org/schemas/thing-description/v1.0.0 https://openhab.org/schemas/thing-description-1.0.0.xsd">
+
+	<thing-type id="duofresh">
+
+		<supported-bridge-type-refs>
+			<bridge-type-ref id="roaming"/>
+			<bridge-type-ref id="bluegiga"/>
+			<bridge-type-ref id="bluez"/>
+			<bridge-type-ref id="esphome"/>
+		</supported-bridge-type-refs>
+
+		<label>Geberit DuoFresh</label>
+		<description>Geberit DuoFresh odour extraction and orientation light module connected over Bluetooth</description>
+
+		<channel-groups>
+			<channel-group id="odour-extraction" typeId="geberit-odour-extraction"/>
+			<channel-group id="odour-extraction-config" typeId="geberit-odour-extraction-config"/>
+			<channel-group id="orientation-light" typeId="geberit-orientation-light"/>
+			<channel-group id="orientation-light-config" typeId="geberit-orientation-light-config"/>
+			<channel-group id="filter" typeId="geberit-filter"/>
+			<channel-group id="sensors" typeId="geberit-sensors"/>
+			<channel-group id="diagnostics" typeId="geberit-diagnostics"/>
+		</channel-groups>
+
+		<representation-property>address</representation-property>
+
+		<config-description>
+			<parameter name="address" type="text" required="true">
+				<context>network-address</context>
+				<label>MAC Address</label>
+				<description>MAC address of the device in format XX:XX:XX:XX:XX:XX</description>
+			</parameter>
+			<parameter name="pin" type="text" pattern="^$|^[0-9]{4}$">
+				<context>password</context>
+				<label>PIN</label>
+				<description>PIN set in the Geberit app. Leave empty if the device is not protected.</description>
+			</parameter>
+			<parameter name="pollInterval" type="integer" min="5" max="3600" unit="s">
+				<label>Poll Interval</label>
+				<description>How often values that the device does not push are read.</description>
+				<default>60</default>
+				<advanced>true</advanced>
+			</parameter>
+		</config-description>
+	</thing-type>
+
+	<channel-group-type id="geberit-odour-extraction-config">
+		<label>Odour Extraction - Configuration</label>
+		<channels>
+			<channel id="mode" typeId="geberit-mode">
+				<label>Activation</label>
+				<description>Odour extraction off, always on, or automatic on presence.</description>
+			</channel>
+			<channel id="intensity" typeId="geberit-level">
+				<label>Intensity</label>
+				<description>Fan intensity.</description>
+			</channel>
+			<channel id="sensor-sensitivity" typeId="geberit-level">
+				<label>Sensor Sensitivity</label>
+				<description>Sensitivity of the presence sensor for odour extraction.</description>
+			</channel>
+			<channel id="sensor-distance" typeId="geberit-level-advanced">
+				<label>Sensor Distance</label>
+				<description>Detection distance of the presence sensor for odour extraction.</description>
+			</channel>
+			<channel id="sensor-dependent" typeId="geberit-setting-switch-advanced">
+				<label>Sensor Dependent</label>
+				<description>Odour extraction is triggered by the presence sensor.</description>
+			</channel>
+			<channel id="runtime" typeId="geberit-runtime">
+				<label>Runtime</label>
+				<description>How long the fan runs after the user has left.</description>
+			</channel>
+			<channel id="dark-activation" typeId="geberit-setting-switch">
+				<label>Switching in the Dark</label>
+				<description>Odour extraction is only switched on or off depending on the ambient light.</description>
+			</channel>
+			<channel id="dark-threshold" typeId="geberit-level">
+				<label>Darkness Threshold</label>
+				<description>Ambient light level regarded as dark.</description>
+			</channel>
+			<channel id="manual-timeout" typeId="geberit-level-advanced">
+				<label>Manual Timeout</label>
+				<description>Fan timeout in manual mode.</description>
+			</channel>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="geberit-odour-extraction">
+		<label>Odour Extraction</label>
+		<channels>
+			<channel id="fan" typeId="geberit-fan"/>
+			<channel id="override" typeId="geberit-override">
+				<label>Fan Override</label>
+				<description>Takes the fan out of local control.</description>
+			</channel>
+			<channel id="motion" typeId="geberit-motion"/>
+			<channel id="dark" typeId="geberit-dark"/>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="geberit-orientation-light-config">
+		<label>Orientation Light - Configuration</label>
+		<channels>
+			<channel id="mode" typeId="geberit-mode">
+				<label>Activation</label>
+				<description>Orientation light off, always on, or automatic on presence.</description>
+			</channel>
+			<channel id="brightness" typeId="geberit-level">
+				<label>Brightness</label>
+				<description>Brightness of the orientation light.</description>
+			</channel>
+			<channel id="sensor-distance" typeId="geberit-level">
+				<label>Distance for Activation</label>
+				<description>Detection distance of the presence sensor for the orientation light.</description>
+			</channel>
+			<channel id="sensor-sensitivity" typeId="geberit-level-advanced">
+				<label>Sensor Sensitivity</label>
+				<description>Sensitivity of the presence sensor for the orientation light.</description>
+			</channel>
+			<channel id="illumination-time" typeId="geberit-runtime-readonly">
+				<label>Illumination Time</label>
+				<description>How long the light stays on after the user has left.</description>
+			</channel>
+			<channel id="dark-activation" typeId="geberit-setting-switch">
+				<label>Switching in the Dark</label>
+				<description>Orientation light is only switched on in the dark.</description>
+			</channel>
+			<channel id="dark-threshold" typeId="geberit-level">
+				<label>Darkness Threshold</label>
+				<description>Ambient light level regarded as dark.</description>
+			</channel>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="geberit-orientation-light">
+		<label>Orientation Light</label>
+		<channels>
+			<channel id="override" typeId="geberit-override">
+				<label>Light Override</label>
+				<description>Takes the orientation light out of local control.</description>
+			</channel>
+			<channel id="motion" typeId="geberit-motion"/>
+			<channel id="dark" typeId="geberit-dark"/>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="geberit-filter">
+		<label>Filter</label>
+		<channels>
+			<channel id="status" typeId="geberit-filter-status"/>
+			<channel id="uptime" typeId="geberit-duration">
+				<label>Filter Uptime</label>
+				<description>Fan running time since the last filter reset.</description>
+			</channel>
+			<channel id="lifetime" typeId="geberit-duration-advanced">
+				<label>Filter Lifetime</label>
+				<description>Fan running time after which the filter is worn out.</description>
+			</channel>
+			<channel id="remaining" typeId="geberit-duration">
+				<label>Filter Time Remaining</label>
+				<description>Fan running time left until the filter is worn out.</description>
+			</channel>
+			<channel id="reset" typeId="geberit-reset"/>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="geberit-sensors">
+		<label>Sensors</label>
+		<channels>
+			<channel id="ambient-light" typeId="geberit-illuminance"/>
+			<channel id="door" typeId="geberit-door"/>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="geberit-diagnostics">
+		<label>Diagnostics</label>
+		<channels>
+			<channel id="operation-time" typeId="geberit-duration-advanced">
+				<label>Powered-On Time</label>
+				<description>Total time the device has had power, counted from manufacture. Not the fan running time (see filter
+					uptime).</description>
+			</channel>
+			<channel id="fan-under-current" typeId="geberit-fault">
+				<label>Fan Under-Current</label>
+				<description>The fan draws too little current.</description>
+			</channel>
+			<channel id="fan-over-current" typeId="geberit-fault">
+				<label>Fan Over-Current</label>
+				<description>The fan draws too much current.</description>
+			</channel>
+			<channel id="power-supply-error" typeId="geberit-error-code"/>
+		</channels>
+	</channel-group-type>
+
+	<channel-type id="geberit-mode" advanced="true">
+		<item-type>String</item-type>
+		<label>Activation</label>
+		<category>settings</category>
+		<tags>
+			<tag>Control</tag>
+		</tags>
+		<state>
+			<options>
+				<option value="OFF">Off</option>
+				<option value="ON">On</option>
+				<option value="AUTO">Automatic</option>
+			</options>
+		</state>
+	</channel-type>
+
+	<channel-type id="geberit-level" advanced="true">
+		<item-type>Number</item-type>
+		<label>Level</label>
+		<category>settings</category>
+		<tags>
+			<tag>Setpoint</tag>
+		</tags>
+		<state min="0" max="4" step="1" pattern="%d">
+			<options>
+				<option value="0">Level 1</option>
+				<option value="1">Level 2</option>
+				<option value="2">Level 3</option>
+				<option value="3">Level 4</option>
+				<option value="4">Level 5</option>
+			</options>
+		</state>
+	</channel-type>
+
+	<channel-type id="geberit-level-advanced" advanced="true">
+		<item-type>Number</item-type>
+		<label>Level</label>
+		<category>settings</category>
+		<tags>
+			<tag>Setpoint</tag>
+		</tags>
+		<state min="0" max="4" step="1" pattern="%d">
+			<options>
+				<option value="0">Level 1</option>
+				<option value="1">Level 2</option>
+				<option value="2">Level 3</option>
+				<option value="3">Level 4</option>
+				<option value="4">Level 5</option>
+			</options>
+		</state>
+	</channel-type>
+
+	<channel-type id="geberit-runtime" advanced="true">
+		<item-type>Number</item-type>
+		<label>Runtime</label>
+		<category>time</category>
+		<tags>
+			<tag>Setpoint</tag>
+			<tag>Duration</tag>
+		</tags>
+		<state min="0" max="4" step="1" pattern="%d">
+			<options>
+				<option value="0">30 s</option>
+				<option value="1">1 min</option>
+				<option value="2">2 min</option>
+				<option value="3">5 min</option>
+				<option value="4">10 min</option>
+			</options>
+		</state>
+	</channel-type>
+
+	<channel-type id="geberit-runtime-readonly" advanced="true">
+		<item-type>Number</item-type>
+		<label>Runtime</label>
+		<category>time</category>
+		<tags>
+			<tag>Status</tag>
+			<tag>Duration</tag>
+		</tags>
+		<state readOnly="true" pattern="%d">
+			<options>
+				<option value="0">30 s</option>
+				<option value="1">1 min</option>
+				<option value="2">2 min</option>
+				<option value="3">5 min</option>
+				<option value="4">10 min</option>
+			</options>
+		</state>
+	</channel-type>
+
+	<channel-type id="geberit-setting-switch" advanced="true">
+		<item-type>Switch</item-type>
+		<label>Setting</label>
+		<category>switch</category>
+		<tags>
+			<tag>Switch</tag>
+		</tags>
+	</channel-type>
+
+	<channel-type id="geberit-setting-switch-advanced" advanced="true">
+		<item-type>Switch</item-type>
+		<label>Setting</label>
+		<category>switch</category>
+		<tags>
+			<tag>Switch</tag>
+		</tags>
+	</channel-type>
+
+	<channel-type id="geberit-fan">
+		<item-type unitHint="%">Number:Dimensionless</item-type>
+		<label>Fan</label>
+		<description>Current fan speed.</description>
+		<category>fan</category>
+		<tags>
+			<tag>Measurement</tag>
+			<tag>Speed</tag>
+		</tags>
+		<state readOnly="true" pattern="%d %%"/>
+	</channel-type>
+
+	<channel-type id="geberit-override" advanced="true">
+		<item-type>Switch</item-type>
+		<label>Override</label>
+		<category>switch</category>
+		<tags>
+			<tag>Switch</tag>
+		</tags>
+	</channel-type>
+
+	<channel-type id="geberit-motion">
+		<item-type>Switch</item-type>
+		<label>Motion</label>
+		<description>The presence sensor detects someone.</description>
+		<category>motion</category>
+		<tags>
+			<tag>Status</tag>
+			<tag>Presence</tag>
+		</tags>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="geberit-dark">
+		<item-type>Switch</item-type>
+		<label>Dark</label>
+		<description>The ambient light is below the darkness threshold.</description>
+		<category>light</category>
+		<tags>
+			<tag>Status</tag>
+			<tag>Light</tag>
+		</tags>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="geberit-filter-status">
+		<item-type>Number</item-type>
+		<label>Filter Status</label>
+		<description>Filter wear, from new to worn out.</description>
+		<category>flow</category>
+		<tags>
+			<tag>Status</tag>
+		</tags>
+		<state readOnly="true" pattern="%d">
+			<options>
+				<option value="0">New</option>
+				<option value="1">1</option>
+				<option value="2">2</option>
+				<option value="3">3</option>
+				<option value="4">Worn out</option>
+			</options>
+		</state>
+	</channel-type>
+
+	<channel-type id="geberit-duration">
+		<item-type unitHint="h">Number:Time</item-type>
+		<label>Duration</label>
+		<category>time</category>
+		<tags>
+			<tag>Measurement</tag>
+			<tag>Duration</tag>
+		</tags>
+		<state readOnly="true" pattern="%.1f %unit%"/>
+	</channel-type>
+
+	<channel-type id="geberit-duration-advanced" advanced="true">
+		<item-type unitHint="h">Number:Time</item-type>
+		<label>Duration</label>
+		<category>time</category>
+		<tags>
+			<tag>Measurement</tag>
+			<tag>Duration</tag>
+		</tags>
+		<state readOnly="true" pattern="%.1f %unit%"/>
+	</channel-type>
+
+	<channel-type id="geberit-reset">
+		<item-type>Switch</item-type>
+		<label>Reset Filter</label>
+		<description>Switch on after replacing the filter.</description>
+		<category>flow</category>
+		<tags>
+			<tag>Switch</tag>
+		</tags>
+	</channel-type>
+
+	<channel-type id="geberit-illuminance">
+		<item-type>Number:Illuminance</item-type>
+		<label>Ambient Light</label>
+		<description>Current ambient light level.</description>
+		<category>light</category>
+		<tags>
+			<tag>Measurement</tag>
+			<tag>Illuminance</tag>
+		</tags>
+		<state readOnly="true" pattern="%d %unit%"/>
+	</channel-type>
+
+	<channel-type id="geberit-door">
+		<item-type>Contact</item-type>
+		<label>Door</label>
+		<description>Maintenance door of the device.</description>
+		<category>door</category>
+		<tags>
+			<tag>Status</tag>
+			<tag>OpenState</tag>
+		</tags>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="geberit-fault" advanced="true">
+		<item-type>Switch</item-type>
+		<label>Fault</label>
+		<category>alarm</category>
+		<tags>
+			<tag>Alarm</tag>
+		</tags>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="geberit-error-code" advanced="true">
+		<item-type>String</item-type>
+		<label>Power Supply Error</label>
+		<description>Raw power supply error bits (hex).</description>
+		<category>error</category>
+		<tags>
+			<tag>Status</tag>
+		</tags>
+		<state readOnly="true"/>
+	</channel-type>
+</thing:thing-descriptions>
