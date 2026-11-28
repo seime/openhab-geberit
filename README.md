@@ -40,7 +40,13 @@ Other Geberit Bluetooth devices, such as AquaClean shower toilets, are not suppo
 ## Discovery
 
 DuoFresh modules are discovered automatically by the Bluetooth bridge.
-The device accepts only one Bluetooth connection at a time: while the Thing is enabled, the official Geberit app cannot connect.
+The modules advertise no name, so the binding connects once to each new module to read its identity.
+The inbox label is the name set for the module, when the module stores one, or the model, followed by the unique device number, for example `Geberit DuoFresh Automatic 460620`.
+The unique device number is also shown as a property, so modules can be matched with the device information in the Geberit app.
+If the identity cannot be read, even after retries 5, 10 and 20 seconds later, the label ends with the last part of the MAC address, for example `Geberit DuoFresh (25:9B)`; the binding tries again after 10 minutes.
+Modules that already have a Thing are not contacted by discovery.
+
+The device accepts only one Bluetooth connection at a time: while the Thing is enabled, or for a few seconds while discovery reads the identity, the official Geberit app cannot connect.
 Disable the Thing to use the app.
 
 ## Thing Configuration
@@ -53,7 +59,7 @@ Disable the Thing to use the app.
 
 ## Thing Properties
 
-After connecting, the Thing shows the model (`DuoFresh Manual` or `DuoFresh Automatic`), device number, production date, SAP number, serial number, firmware and hardware versions and the unique device number.
+After connecting, the Thing shows the model (`DuoFresh Manual` or `DuoFresh Automatic`), device number, production date, SAP number, serial number, firmware and hardware versions, the unique device number and, if the module stores one, its user-defined name (`name`).
 
 ## Channels
 

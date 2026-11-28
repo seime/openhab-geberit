@@ -23,10 +23,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -73,11 +71,9 @@ import no.seime.openhab.binding.bluetooth.geberit.internal.protocol.ble20.ValueC
 @NonNullByDefault
 public class DuoFreshHandler extends BeaconBluetoothHandler {
 
-    private static final long CONNECT_TIMEOUT_SECONDS = 30;
-    private static final long SERVICE_DISCOVERY_TIMEOUT_SECONDS = 30;
-    private static final long NOTIFY_ENABLE_TIMEOUT_SECONDS = 10;
-    private static final int WRITE_CHUNK_SIZE = 20;
-    private static final Duration WRITE_CHUNK_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(30);
+    private static final Duration SERVICE_DISCOVERY_TIMEOUT = Duration.ofSeconds(30);
+    private static final Duration NOTIFY_ENABLE_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration DEFAULT_RECONNECT_DELAY = Duration.ofSeconds(10);
     private static final String VENDOR = "Geberit";
     private static final int VARIANT_MANUAL = 0;
@@ -216,7 +212,7 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
         if (logger.isTraceEnabled()) {
             logger.trace("RX {} {}", characteristic.getUuid(), HexFormat.of().formatHex(value));
         }
-        if (CHARACTERISTIC_NOTIFY.equals(characteristic.getUuid())) {
+        if (GattDataChannel.isNotifyCharacteristic(characteristic)) {
             GeberitSession current = session;
             if (current != null) {
                 current.onBytes(value);
@@ -238,6 +234,30 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
                 }
             }
         }
+    }
+
+    /*
+     * Status updates are dropped once the handler is disposed: connection attempts and Bluetooth callbacks can still
+     * finish on other threads after dispose(), and the framework warns about updates from disposed handlers.
+     */
+
+    @Override
+    protected void updateStatus(ThingStatus status, ThingStatusDetail statusDetail, @Nullable String description) {
+        if (disposed) {
+            logger.debug("Ignoring status {} for disposed handler of {}", status, address);
+            return;
+        }
+        super.updateStatus(status, statusDetail, description);
+    }
+
+    @Override
+    protected void updateStatus(ThingStatus status, ThingStatusDetail statusDetail) {
+        updateStatus(status, statusDetail, null);
+    }
+
+    @Override
+    protected void updateStatus(ThingStatus status) {
+        updateStatus(status, ThingStatusDetail.NONE, null);
     }
 
     private boolean isBridgeOnline() {
@@ -264,10 +284,11 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
 
     private void runConnect() {
         synchronized (lifecycleLock) {
-            connectJob = null;
             if (disposed || stopped) {
+                connectJob = null;
                 return;
             }
+            // connectJob stays set while connecting, so dispose() can interrupt a blocked connection attempt
             connecting = true;
         }
         boolean retry = false;
@@ -295,7 +316,10 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
             updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
             retry = true;
         } finally {
-            connecting = false;
+            synchronized (lifecycleLock) {
+                connecting = false;
+                connectJob = null;
+            }
         }
         if (retry) {
             scheduleConnect(reconnectDelay);
@@ -304,23 +328,15 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
 
     private void establishSession() throws GeberitProtocolException, UnsupportedDeviceException, InterruptedException {
         BluetoothDevice dev = device;
-        connectDevice(dev);
+        GattDataChannel.connect(dev, CONNECT_TIMEOUT, SERVICE_DISCOVERY_TIMEOUT);
 
         logDeviceInfo(dev);
-        BluetoothService service = dev.getServices(SERVICE_DATA_CHANNEL);
-        BluetoothCharacteristic writeCharacteristic = service == null ? null
-                : service.getCharacteristic(CHARACTERISTIC_WRITE);
-        BluetoothCharacteristic notifyCharacteristic = service == null ? null
-                : service.getCharacteristic(CHARACTERISTIC_NOTIFY);
-        if (writeCharacteristic == null || notifyCharacteristic == null) {
-            throw new GeberitProtocolException("Geberit data channel service not found");
-        }
-
-        GeberitSession newSession = new GeberitSession(
-                new OrderedGattWriter(dev, writeCharacteristic, WRITE_CHUNK_SIZE, WRITE_CHUNK_TIMEOUT, scheduler),
-                timeouts);
+        GattDataChannel channel = GattDataChannel.find(dev);
+        GeberitSession newSession = new GeberitSession(channel.createWriter(dev, scheduler), timeouts);
         session = newSession;
-        enableNotifications(dev, notifyCharacteristic);
+        channel.enableNotifications(dev, NOTIFY_ENABLE_TIMEOUT);
+        logger.debug("Notifications enabled on {} (handle {})", channel.getNotifyCharacteristic().getUuid(),
+                channel.getNotifyCharacteristic().getHandle());
 
         SessionInfo info = newSession.open();
         if (info.series() != SERIES_DUOFRESH) {
@@ -600,33 +616,6 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
         }
     }
 
-    private void connectDevice(BluetoothDevice dev) throws GeberitProtocolException, InterruptedException {
-        if (dev.getConnectionState() != ConnectionState.CONNECTED) {
-            if (!dev.connect()) {
-                throw new GeberitProtocolException("Failed to start connecting");
-            }
-            if (!dev.awaitConnection(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                throw new GeberitProtocolException("Connection timeout");
-            }
-        }
-        if (!dev.isServicesDiscovered()) {
-            dev.discoverServices();
-            if (!dev.awaitServiceDiscovery(SERVICE_DISCOVERY_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                throw new GeberitProtocolException("Service discovery timeout");
-            }
-        }
-    }
-
-    private void enableNotifications(BluetoothDevice dev, BluetoothCharacteristic characteristic)
-            throws GeberitProtocolException, InterruptedException {
-        try {
-            dev.enableNotifications(characteristic).get(NOTIFY_ENABLE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        } catch (ExecutionException | TimeoutException e) {
-            throw new GeberitProtocolException("Enabling notifications failed", e);
-        }
-        logger.debug("Notifications enabled on {} (handle {})", characteristic.getUuid(), characteristic.getHandle());
-    }
-
     private void updateDeviceProperties(Ble20Client client, SessionInfo info) throws InterruptedException {
         Map<String, String> properties = editProperties();
         properties.put(Thing.PROPERTY_VENDOR, VENDOR);
@@ -640,6 +629,7 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
         putProperty(properties, client, inventory, DP_FW_RS_VERSION, PROPERTY_FIRMWARE_RS_VERSION);
         putProperty(properties, client, inventory, DP_HW_RS_VERSION, Thing.PROPERTY_HARDWARE_VERSION);
         putProperty(properties, client, inventory, DP_UNIQUE_DEVICE_NUMBER, PROPERTY_UNIQUE_DEVICE_NUMBER);
+        putProperty(properties, client, inventory, DP_NAME, PROPERTY_NAME);
         updateProperties(properties);
     }
 
@@ -666,7 +656,7 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
      * @param raw raw value
      * @return the formatted value, or {@code null} if empty
      */
-    static @Nullable String formatPropertyValue(InventoryEntry entry, byte[] raw) {
+    public static @Nullable String formatPropertyValue(InventoryEntry entry, byte[] raw) {
         Object value = ValueCodec.decode(entry.dataType(), raw);
         if (value == null) {
             return null;
@@ -682,7 +672,7 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
      * @param variant device variant
      * @return the model name
      */
-    static String modelName(int variant) {
+    public static String modelName(int variant) {
         return switch (variant) {
             case VARIANT_MANUAL -> "DuoFresh Manual";
             case VARIANT_AUTOMATIC -> "DuoFresh Automatic";
