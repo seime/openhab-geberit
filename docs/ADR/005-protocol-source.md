@@ -8,7 +8,7 @@ Accepted
 
 Geberit does not publish its Bluetooth protocol.
 The Home Assistant integration [dwd1/geberit_toilet](https://github.com/dwd1/geberit_toilet) v1.4 (MIT license, copyright 2026 dwd1) implements it, with its protocol module obfuscated.
-The protocol was decoded from that source and written down in `docs/changes/add-secure-session/specs/protocol/spec.md`, including the pre-shared key material and data-point numbers.
+The protocol was decoded from that source and written down in `docs/specs/protocol/spec.md` (from the archived change `add-secure-session`), including the pre-shared key material and data-point numbers.
 
 ## Decision
 

@@ -21,5 +21,5 @@
 ## 4. Hardware verification
 
 - [x] 4.1 Deploy to `seime@pi5:/home/seime/openhab/addons`; the configured Thing comes ONLINE and is not probed
-- [ ] 4.2 Remove the inbox entries and scan; each module gets a distinct label
-- [ ] 4.3 Record whether DP 16 or the GATT Device Name returned a name (DEBUG log of `internal.discovery`)
+- [x] 4.2 Remove the inbox entries and scan; each module gets a distinct label (Geberit DuoFresh Automatic 456629 and 528944)
+- [x] 4.3 Record whether DP 16 or the GATT Device Name returned a name: neither; none of the three units stores a name
