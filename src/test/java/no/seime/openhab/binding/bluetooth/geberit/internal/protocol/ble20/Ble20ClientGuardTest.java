@@ -67,4 +67,14 @@ class Ble20ClientGuardTest {
 
         assertEquals("201b0001", Ble20Client.describeForLog(frame));
     }
+
+    @Test
+    void whenThePairingSecretIsReadThenTheAnswerValueIsNotLogged() {
+        byte[] answer = HexFormat.of().parseHex("110c00" + "34313236");
+
+        String logged = Ble20Client.describeForLog(answer);
+
+        assertFalse(logged.contains("34313236"), logged);
+        assertTrue(logged.contains("4 bytes not logged"), logged);
+    }
 }

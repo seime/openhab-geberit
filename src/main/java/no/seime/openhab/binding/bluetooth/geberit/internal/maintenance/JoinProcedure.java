@@ -62,8 +62,8 @@ public class JoinProcedure {
     static final int PIN_LENGTH = 4;
 
     /** Status texts of the OFFLINE CONFIGURATION_ERROR reasons. */
-    public static final String PIN_REQUIRED = "PIN required: configure the PIN set in the Geberit app";
-    public static final String WRONG_PIN = "Wrong PIN: use the PIN set in the Geberit app";
+    public static final String PIN_REQUIRED = "PIN required: configure the PIN printed inside the unit";
+    public static final String WRONG_PIN = "Wrong PIN: use the PIN printed inside the unit";
     public static final String TOO_MANY_DEVICES = "Too many devices registered: remove one in the Geberit app";
     public static final String NOT_SUPPORTED = "Join not supported by the device";
 

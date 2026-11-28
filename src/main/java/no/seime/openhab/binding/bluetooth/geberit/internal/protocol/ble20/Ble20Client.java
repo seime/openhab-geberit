@@ -75,7 +75,10 @@ public class Ble20Client {
      */
     public static final Set<Integer> DESTRUCTIVE_DATA_POINTS = Set.of(62, 63, 64, 83, 153, 373);
 
-    /** Data points whose written values are secrets (pairing secret, access code, join with PIN); not logged. */
+    /**
+     * Data points whose values are secrets and never logged: the pairing secret (the PIN printed inside the unit), the
+     * access code, and the join, which carries the pairing secret.
+     */
     static final Set<Integer> SECRET_DATA_POINTS = Set.of(12, 13, 543);
 
     private final Logger logger = LoggerFactory.getLogger(Ble20Client.class);
@@ -121,7 +124,7 @@ public class Ble20Client {
             return;
         }
         if (logger.isTraceEnabled()) {
-            logger.trace("Ble20 <- {}", HexFormat.of().formatHex(frame));
+            logger.trace("Ble20 <- {}", describeForLog(frame));
         }
         if ((frame[0] & 0xFF) == CMD_NOTIFY_DATA) {
             BiConsumer<DataPointAddress, byte[]> listener = notificationListener;
@@ -347,13 +350,15 @@ public class Ble20Client {
     }
 
     /**
-     * Formats an outgoing frame for the log, leaving out the value of writes to {@link #SECRET_DATA_POINTS}.
+     * Formats a frame for the log, leaving out the value of writes, read answers and notifications of
+     * {@link #SECRET_DATA_POINTS}.
      *
      * @param frame the frame
      * @return hex text
      */
     static String describeForLog(byte[] frame) {
-        if ((frame[0] & 0xFF) == CMD_WRITE && frame.length > 1) {
+        int command = frame[0] & 0xFF;
+        if ((command == CMD_WRITE || command == CMD_READ_ANSWER || command == CMD_NOTIFY_DATA) && frame.length > 1) {
             DataPointAddress.Decoded decoded = DataPointAddress.decode(frame, 1);
             if (SECRET_DATA_POINTS.contains(decoded.address().dataPoint())) {
                 return HexFormat.of().formatHex(frame, 0, decoded.nextOffset()) + " <"
