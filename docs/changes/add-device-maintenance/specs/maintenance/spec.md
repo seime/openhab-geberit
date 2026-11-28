@@ -48,21 +48,22 @@ Rationale: the DuoFresh Automatic reports DP 706 with 20 instances (one per year
 
 ### Requirement: Locate
 
-The Thing type SHALL have a command-only channel `device#locate` (Switch) when DP 300 is in the inventory.
+The Thing type SHALL have a command-only channel `diagnostics#locate` (Switch) when DP 300 is in the inventory.
+(The `device` group of the original proposal became `diagnostics` in `add-duofresh-channels`.)
 On `ON` the binding SHALL write DP 300 with value 1 and set the channel back to OFF.
 
 #### Scenario: Locate the module
 
 - GIVEN an ONLINE Thing with DP 300 in the inventory
-- WHEN `ON` is sent to `device#locate`
+- WHEN `ON` is sent to `diagnostics#locate`
 - THEN DP 300 is written with value 1
-- AND `device#locate` returns to OFF
+- AND `diagnostics#locate` returns to OFF
 
 #### Scenario: Device without locate
 
 - GIVEN a device whose inventory does not contain DP 300
 - WHEN the Thing goes ONLINE
-- THEN the Thing has no channel `device#locate`
+- THEN the Thing has no channel `diagnostics#locate`
 
 ### Requirement: No destructive commands
 

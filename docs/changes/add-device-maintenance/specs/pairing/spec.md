@@ -38,7 +38,7 @@ The binding SHALL enable notifications for DP 545 (join progress) and DP 546 (jo
 ### Requirement: PIN retry and join errors
 
 The first join attempt SHALL be sent without PIN.
-When it fails, the binding SHALL read DP 546 (2 second timeout) and act on the error code:
+When it fails, the binding SHALL read DP 546 (with the session request timeout) and act on the error code:
 
 | Error | Meaning | Action |
 |---|---|---|

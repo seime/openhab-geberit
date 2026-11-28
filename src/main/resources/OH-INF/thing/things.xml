@@ -194,6 +194,7 @@
 				<description>The fan draws too much current.</description>
 			</channel>
 			<channel id="power-supply-error" typeId="geberit-error-code"/>
+			<channel id="locate" typeId="geberit-locate"/>
 		</channels>
 	</channel-group-type>
 
@@ -399,6 +400,17 @@
 		<tags>
 			<tag>Switch</tag>
 		</tags>
+	</channel-type>
+
+	<channel-type id="geberit-locate">
+		<item-type>Switch</item-type>
+		<label>Locate</label>
+		<description>Switch on to make the module signal, to find it. Returns to off.</description>
+		<category>switch</category>
+		<tags>
+			<tag>Switch</tag>
+		</tags>
+		<autoUpdatePolicy>veto</autoUpdatePolicy>
 	</channel-type>
 
 	<channel-type id="geberit-illuminance">

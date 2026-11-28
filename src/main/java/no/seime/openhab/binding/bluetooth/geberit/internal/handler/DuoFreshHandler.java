@@ -14,6 +14,7 @@ package no.seime.openhab.binding.bluetooth.geberit.internal.handler;
 
 import static no.seime.openhab.binding.bluetooth.geberit.internal.GeberitBindingConstants.*;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -52,6 +53,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import no.seime.openhab.binding.bluetooth.geberit.internal.GeberitConfiguration;
+import no.seime.openhab.binding.bluetooth.geberit.internal.maintenance.ClockSynchronizer;
+import no.seime.openhab.binding.bluetooth.geberit.internal.maintenance.JoinProcedure;
+import no.seime.openhab.binding.bluetooth.geberit.internal.maintenance.JoinRejectedException;
 import no.seime.openhab.binding.bluetooth.geberit.internal.protocol.GeberitProtocolException;
 import no.seime.openhab.binding.bluetooth.geberit.internal.protocol.GeberitSession;
 import no.seime.openhab.binding.bluetooth.geberit.internal.protocol.GeberitSession.SessionInfo;
@@ -75,6 +79,7 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
     private static final Duration SERVICE_DISCOVERY_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration NOTIFY_ENABLE_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration DEFAULT_RECONNECT_DELAY = Duration.ofSeconds(10);
+    private static final Duration JOIN_PROGRESS_TIMEOUT = Duration.ofSeconds(15);
     private static final String VENDOR = "Geberit";
     private static final int VARIANT_MANUAL = 0;
     private static final int VARIANT_AUTOMATIC = 1;
@@ -85,6 +90,8 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
     private GeberitConfiguration config = new GeberitConfiguration();
     private GeberitSession.Timeouts timeouts = GeberitSession.Timeouts.DEFAULT;
     private Duration reconnectDelay = DEFAULT_RECONNECT_DELAY;
+    private Duration joinProgressTimeout = JOIN_PROGRESS_TIMEOUT;
+    private Clock clock = Clock.systemUTC();
 
     private @Nullable ScheduledFuture<?> connectJob;
     private @Nullable ScheduledFuture<?> pollJob;
@@ -109,6 +116,14 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
     void setTimings(GeberitSession.Timeouts timeouts, Duration reconnectDelay) {
         this.timeouts = timeouts;
         this.reconnectDelay = reconnectDelay;
+        this.joinProgressTimeout = timeouts.request();
+    }
+
+    /**
+     * Sets the reference clock for the device clock synchronisation; for tests.
+     */
+    void setClock(Clock clock) {
+        this.clock = clock;
     }
 
     /**
@@ -243,7 +258,7 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
 
     @Override
     protected void updateStatus(ThingStatus status, ThingStatusDetail statusDetail, @Nullable String description) {
-        if (disposed) {
+        if (isDetached()) {
             logger.debug("Ignoring status {} for disposed handler of {}", status, address);
             return;
         }
@@ -258,6 +273,45 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
     @Override
     protected void updateStatus(ThingStatus status) {
         updateStatus(status, ThingStatusDetail.NONE, null);
+    }
+
+    /*
+     * Channel updates are dropped once the handler is disposed, for the same reason as status updates: pushed values
+     * (ambient light several times per second) can still arrive on the notification thread during dispose().
+     */
+
+    @Override
+    protected void updateState(ChannelUID channelUID, State state) {
+        if (isDetached()) {
+            return;
+        }
+        super.updateState(channelUID, state);
+    }
+
+    @Override
+    protected void updateState(String channelID, State state) {
+        if (isDetached()) {
+            return;
+        }
+        super.updateState(channelID, state);
+    }
+
+    @Override
+    protected boolean isLinked(ChannelUID channelUID) {
+        return !isDetached() && super.isLinked(channelUID);
+    }
+
+    @Override
+    protected boolean isLinked(String channelId) {
+        return !isDetached() && super.isLinked(channelId);
+    }
+
+    /**
+     * @return true once the handler is disposed or the framework has removed its callback; status and channel updates
+     *         are then dropped instead of being logged as warnings by the framework
+     */
+    private boolean isDetached() {
+        return disposed || getCallback() == null;
     }
 
     private boolean isBridgeOnline() {
@@ -302,6 +356,12 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
             stopped = true;
             closeSessionAndDisconnect();
             updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, e.getMessage());
+        } catch (JoinRejectedException e) {
+            // no reconnect until the configuration changes, which re-initializes the Thing
+            stopped = true;
+            closeSessionAndDisconnect();
+            logFailure("Join of {} rejected: {}", address, e.getMessage());
+            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, e.getMessage());
         } catch (GeberitProtocolException e) {
             closeSessionAndDisconnect();
             logFailure("Session setup with {} failed: {}", address, e.getMessage());
@@ -326,7 +386,8 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
         }
     }
 
-    private void establishSession() throws GeberitProtocolException, UnsupportedDeviceException, InterruptedException {
+    private void establishSession()
+            throws GeberitProtocolException, UnsupportedDeviceException, JoinRejectedException, InterruptedException {
         BluetoothDevice dev = device;
         GattDataChannel.connect(dev, CONNECT_TIMEOUT, SERVICE_DISCOVERY_TIMEOUT);
 
@@ -343,6 +404,11 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
             throw new UnsupportedDeviceException(info.series());
         }
         updateDeviceProperties(newSession.getClient(), info);
+        new JoinProcedure(joinProgressTimeout).join(newSession.getClient(), info.inventory(), info.series(),
+                info.variant(), config.pin);
+        ClockSynchronizer.Result clockResult = new ClockSynchronizer(clock).synchronize(newSession.getClient(),
+                info.inventory());
+        logger.debug("Clock synchronisation of {}: {}", address, clockResult);
 
         if (session != newSession || disposed) {
             throw new GeberitProtocolException("Connection lost during session setup");
@@ -413,7 +479,7 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
      */
     private void poll() {
         GeberitSession current = session;
-        if (current == null) {
+        if (current == null || disposed) {
             return;
         }
         Set<Integer> dataPoints = new TreeSet<>();
@@ -426,6 +492,9 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
         int timeouts = 0;
         try {
             for (int dataPoint : dataPoints) {
+                if (disposed) {
+                    return;
+                }
                 if (!readAndPublish(current.getClient(), dataPoint)) {
                     timeouts++;
                 }
@@ -550,7 +619,7 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
             logger.debug("Ignoring command {} for read-only or unavailable channel {}", command, channel);
             return;
         }
-        if (channel.getKind() == ValueKind.RESET && command != OnOffType.ON) {
+        if ((channel.getKind() == ValueKind.RESET || channel.getKind() == ValueKind.PULSE) && command != OnOffType.ON) {
             return;
         }
         long value;
@@ -584,7 +653,9 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
 
     private void afterWrite(Ble20Client client, DuoFreshChannel channel)
             throws GeberitProtocolException, InterruptedException {
-        if (channel.getKind() == ValueKind.RESET) {
+        if (channel.getKind() == ValueKind.PULSE) {
+            updateState(channel.getUID(getThing().getUID()), OnOffType.OFF);
+        } else if (channel.getKind() == ValueKind.RESET) {
             updateState(channel.getUID(getThing().getUID()), OnOffType.OFF);
             readAndPublish(client, DuoFreshChannel.DP_FILTER_STATUS);
             readAndPublish(client, DuoFreshChannel.DP_FILTER_UPTIME);

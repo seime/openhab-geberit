@@ -64,6 +64,14 @@ public class DeviceSimulator implements LinkLayer.Listener {
     private volatile boolean answerReads = true;
     private final Map<Integer, Integer> writeErrors = new ConcurrentHashMap<>();
     private final Map<Integer, Integer> notifyErrors = new ConcurrentHashMap<>();
+    private final Map<Integer, WriteReaction> writeReactions = new ConcurrentHashMap<>();
+
+    /** Reaction of the simulated device to an accepted write, e.g. notifying a progress data point. */
+    @FunctionalInterface
+    public interface WriteReaction {
+        void accept(byte[] value) throws GeneralSecurityException;
+    }
+
     private final List<DataPointAddress> notificationsEnabled = new CopyOnWriteArrayList<>();
     private final List<byte[]> writes = new CopyOnWriteArrayList<>();
 
@@ -132,6 +140,11 @@ public class DeviceSimulator implements LinkLayer.Listener {
     /** Answer writes of a data point with an error status. */
     public void setWriteError(int dataPoint, int status) {
         writeErrors.put(dataPoint, status);
+    }
+
+    /** Runs a reaction after each accepted write to a data point. */
+    public void onWrite(int dataPoint, WriteReaction reaction) {
+        writeReactions.put(dataPoint, reaction);
     }
 
     /** Answer notify-enable requests of a data point with an error status. */
@@ -342,6 +355,10 @@ public class DeviceSimulator implements LinkLayer.Listener {
                         values.put(decoded.address(), value);
                     }
                     sendFrame(concat(new byte[] { 0x21 }, address));
+                    WriteReaction reaction = writeReactions.get(decoded.address().dataPoint());
+                    if (reaction != null) {
+                        reaction.accept(value);
+                    }
                 }
             }
             case 0x30 -> {

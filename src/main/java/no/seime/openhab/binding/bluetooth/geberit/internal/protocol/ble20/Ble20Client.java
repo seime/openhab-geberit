@@ -18,6 +18,7 @@ import java.util.Collections;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -63,6 +64,19 @@ public class Ble20Client {
 
     /** Capability flag selecting the extended event storage inventory request. */
     static final int CAPABILITY_EXTENDED_EVENT_STORAGE = 0x04;
+
+    /** Unlocks protected writes; never sent by this binding. */
+    static final int CMD_UNLOCK = 0x40;
+
+    /**
+     * Data points that are never written: reset (62), factory reset (63), test mode (64), start bootloader (83),
+     * restart
+     * (153) and disable radio interfaces (373).
+     */
+    public static final Set<Integer> DESTRUCTIVE_DATA_POINTS = Set.of(62, 63, 64, 83, 153, 373);
+
+    /** Data points whose written values are secrets (pairing secret, access code, join with PIN); not logged. */
+    static final Set<Integer> SECRET_DATA_POINTS = Set.of(12, 13, 543);
 
     private final Logger logger = LoggerFactory.getLogger(Ble20Client.class);
     private final Function<byte[], CompletableFuture<@Nullable Void>> sender;
@@ -258,6 +272,9 @@ public class Ble20Client {
      * @throws InterruptedException if interrupted
      */
     public void write(DataPointAddress address, byte[] value) throws GeberitProtocolException, InterruptedException {
+        if (DESTRUCTIVE_DATA_POINTS.contains(address.dataPoint())) {
+            throw new GeberitProtocolException("Refusing to write destructive data point " + address.dataPoint());
+        }
         byte[] answer = request(concat(new byte[] { CMD_WRITE }, concat(address.encode(), value)), address,
                 CMD_WRITE_ACK, CMD_WRITE_ERROR, "write");
         if ((answer[0] & 0xFF) == CMD_WRITE_ERROR) {
@@ -315,15 +332,35 @@ public class Ble20Client {
         if (closed) {
             throw new GeberitProtocolException("Session closed");
         }
+        if ((frame[0] & 0xFF) == CMD_UNLOCK) {
+            throw new GeberitProtocolException("Refusing to send the unlock command");
+        }
         responses.clear();
         if (logger.isTraceEnabled()) {
-            logger.trace("Ble20 -> {}", HexFormat.of().formatHex(frame));
+            logger.trace("Ble20 -> {}", describeForLog(frame));
         }
         try {
             sender.apply(frame);
         } catch (IllegalStateException e) {
             throw new GeberitProtocolException("Sending failed: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Formats an outgoing frame for the log, leaving out the value of writes to {@link #SECRET_DATA_POINTS}.
+     *
+     * @param frame the frame
+     * @return hex text
+     */
+    static String describeForLog(byte[] frame) {
+        if ((frame[0] & 0xFF) == CMD_WRITE && frame.length > 1) {
+            DataPointAddress.Decoded decoded = DataPointAddress.decode(frame, 1);
+            if (SECRET_DATA_POINTS.contains(decoded.address().dataPoint())) {
+                return HexFormat.of().formatHex(frame, 0, decoded.nextOffset()) + " <"
+                        + (frame.length - decoded.nextOffset()) + " bytes not logged>";
+            }
+        }
+        return HexFormat.of().formatHex(frame);
     }
 
     private byte[] awaitFrame(Predicate<byte[]> matcher, long deadline, String operation)

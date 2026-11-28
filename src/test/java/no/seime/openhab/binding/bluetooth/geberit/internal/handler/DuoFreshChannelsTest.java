@@ -174,6 +174,7 @@ class DuoFreshChannelsTest {
         sim.withDataPoint(72, ENUM, STATUS, 0, 2, one(2));
         sim.withDataPoint(88, 1, STATUS, 4, 4, le32(2)).withDataPoint(93, 1, STATUS, 4, 4, le32(0));
         sim.withDataPoint(148, 3, STATUS, 0, 0, le32(1000));
+        sim.withDataPoint(300, 11, COMMAND, 0, 1, new byte[0]); // locate
     }
 
     @BeforeEach
@@ -484,5 +485,36 @@ class DuoFreshChannelsTest {
 
         TimeUnit.MILLISECONDS.sleep(200);
         assertTrue(simulator.getWrites().isEmpty());
+    }
+
+    @Test
+    void whenAStateUpdateRacesWithDisposeThenItIsDropped() throws Exception {
+        // Arrange
+        configureDuoFresh(simulator, true);
+        handler.initialize();
+        callback.waitForOnline();
+        handler.dispose();
+        callback.states.clear();
+
+        // Act: a pushed value that was already being mapped when dispose() ran
+        handler.updateState(DuoFreshChannel.SENSORS_AMBIENT_LIGHT.getUID(handler.getThing().getUID()),
+                new QuantityType<>(99, Units.LUX));
+
+        // Assert
+        assertTrue(callback.states.isEmpty(), "state updated after dispose: " + callback.states);
+    }
+
+    @Test
+    void whenAPollRacesWithDisposeThenChannelsAreReportedUnlinked() throws Exception {
+        // Arrange
+        configureDuoFresh(simulator, true);
+        handler.initialize();
+        callback.waitForOnline();
+
+        // Act
+        handler.dispose();
+
+        // Assert: a poll still running asks isLinked(), which must not reach the framework any more
+        assertFalse(handler.isLinked(DuoFreshChannel.SENSORS_AMBIENT_LIGHT.getUID(handler.getThing().getUID())));
     }
 }
