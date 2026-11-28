@@ -37,7 +37,9 @@
 			<parameter name="pin" type="text" pattern="^$|^[0-9]{4}$">
 				<context>password</context>
 				<label>PIN</label>
-				<description>PIN set in the Geberit app. Leave empty if the device is not protected.</description>
+				<description>PIN printed inside the unit, behind the front plate (the pairing secret the Geberit app asks
+					for). Only
+					needed by units that require it to join; leave empty otherwise.</description>
 			</parameter>
 			<parameter name="pollInterval" type="integer" min="5" max="3600" unit="s">
 				<label>Poll Interval</label>
@@ -194,6 +196,7 @@
 				<description>The fan draws too much current.</description>
 			</channel>
 			<channel id="power-supply-error" typeId="geberit-error-code"/>
+			<channel id="locate" typeId="geberit-locate"/>
 		</channels>
 	</channel-group-type>
 
@@ -399,6 +402,17 @@
 		<tags>
 			<tag>Switch</tag>
 		</tags>
+	</channel-type>
+
+	<channel-type id="geberit-locate">
+		<item-type>Switch</item-type>
+		<label>Locate</label>
+		<description>Switch on to make the module signal, to find it. Returns to off.</description>
+		<category>switch</category>
+		<tags>
+			<tag>Switch</tag>
+		</tags>
+		<autoUpdatePolicy>veto</autoUpdatePolicy>
 	</channel-type>
 
 	<channel-type id="geberit-illuminance">

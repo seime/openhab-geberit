@@ -54,8 +54,25 @@ Disable the Thing to use the app.
 | Parameter | Description | Default |
 |----------------|-----------------------------------------------------------------------------|---------|
 | `address` | MAC address of the device (`XX:XX:XX:XX:XX:XX`) | |
-| `pin` | PIN set in the Geberit app; leave empty if the device is not protected | empty |
+| `pin` | PIN printed inside the unit, behind the front plate (the code the Geberit app asks for); only needed by units that require it to join | empty |
 | `pollInterval` | How often values that the device does not push are read, in seconds (5-3600) | 60 |
+
+### PIN and joining
+
+Some modules join their clients during connection. The binding first joins without PIN. If the module is protected, it
+retries once with the configured `pin`: the pairing secret printed inside the unit, behind the front plate, which is
+also the code the Geberit app asks for. The Thing goes OFFLINE with a configuration error
+when the PIN is missing or wrong, when too many devices are registered, or when the module does not support joining.
+It then stays OFFLINE until the configuration changes. The PIN is never written to the log.
+Modules without the join data point, such as the DuoFresh Automatic, connect without joining and without the PIN;
+on those only the Geberit app asks for it.
+
+### Clock
+
+Once per connection the binding compares the module clock with the openHAB clock and sets it when it is more than
+60 seconds off.
+
+The binding never sends reset, factory reset, restart, bootloader, test mode or radio-off commands.
 
 ## Thing Properties
 
@@ -136,6 +153,7 @@ Level settings have the values 0 to 4, shown as the five steps of the app.
 | `fan-under-current` | Switch | R | Fan draws too little current |
 | `fan-over-current` | Switch | R | Fan draws too much current |
 | `power-supply-error` | String | R | Raw power supply error bits |
+| `locate` | Switch | W | Switch on to make the module signal, so you can find it; returns to off |
 
 The Thing also has the `rssi` channel of the Bluetooth binding.
 

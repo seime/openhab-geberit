@@ -93,7 +93,9 @@ public enum DuoFreshChannel {
     DIAGNOSTICS_FAN_OVER_CURRENT(Group.DIAGNOSTICS, "fan-over-current", "Fan Over-Current", "geberit-fault", 88,
             DuoFreshChannel.NONE, ValueKind.BIT1, true),
     DIAGNOSTICS_POWER_SUPPLY_ERROR(Group.DIAGNOSTICS, "power-supply-error", "Power Supply Error", "geberit-error-code",
-            93, DuoFreshChannel.NONE, ValueKind.HEX, true);
+            93, DuoFreshChannel.NONE, ValueKind.HEX, true),
+    DIAGNOSTICS_LOCATE(Group.DIAGNOSTICS, "locate", "Locate", "geberit-locate", DuoFreshChannel.NONE, 300,
+            ValueKind.PULSE, false);
 
     /** Marker for "no data point". */
     public static final int NONE = -1;

@@ -46,5 +46,7 @@ public enum ValueKind {
     /** Command-only Switch writing 1 / 0. */
     OVERRIDE,
     /** Command-only Switch triggering a command on ON. */
-    RESET
+    RESET,
+    /** Command-only Switch writing 1 on ON and returning to OFF. */
+    PULSE
 }

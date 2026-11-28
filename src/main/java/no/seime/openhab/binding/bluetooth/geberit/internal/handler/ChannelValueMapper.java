@@ -120,6 +120,7 @@ public final class ChannelValueMapper {
             case SWITCH:
             case OVERRIDE:
             case RESET:
+            case PULSE:
                 if (command instanceof OnOffType onOff) {
                     return onOff == OnOffType.ON ? 1 : 0;
                 }
