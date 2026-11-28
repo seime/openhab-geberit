@@ -55,6 +55,8 @@ public final class GeberitBindingConstants {
     public static final String PROPERTY_SAP_NUMBER = "sapNumber";
     public static final String PROPERTY_FIRMWARE_RS_VERSION = "firmwareRsVersion";
     public static final String PROPERTY_UNIQUE_DEVICE_NUMBER = "uniqueDeviceNumber";
+    /** User-defined product name (DP 16), if the device stores one. */
+    public static final String PROPERTY_NAME = "name";
 
     // Identity data points
     public static final int DP_DEVICE_NUMBER = 2;
@@ -64,6 +66,8 @@ public final class GeberitBindingConstants {
     public static final int DP_FW_RS_VERSION = 8;
     public static final int DP_FW_TS_VERSION = 9;
     public static final int DP_HW_RS_VERSION = 10;
+    /** User-defined name of the product, String 0..32 (not stored by every device). */
+    public static final int DP_NAME = 16;
     public static final int DP_UNIQUE_DEVICE_NUMBER = 236;
 
     private GeberitBindingConstants() {

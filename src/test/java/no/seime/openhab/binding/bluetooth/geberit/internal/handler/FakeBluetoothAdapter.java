@@ -33,10 +33,16 @@ import org.openhab.core.types.Command;
 public class FakeBluetoothAdapter extends BaseBridgeHandler implements BluetoothAdapter {
 
     private final FakeBluetoothDevice device;
+    private volatile boolean handlerPresent = true;
 
     public FakeBluetoothAdapter(Bridge bridge, BluetoothAddress deviceAddress) {
         super(bridge);
         this.device = new FakeBluetoothDevice(this, deviceAddress);
+    }
+
+    /** Sets the answer of {@link #hasHandlerForDevice(BluetoothAddress)}; true by default. */
+    public void setHandlerPresent(boolean present) {
+        this.handlerPresent = present;
     }
 
     public FakeBluetoothDevice getFakeDevice() {
@@ -96,6 +102,6 @@ public class FakeBluetoothAdapter extends BaseBridgeHandler implements Bluetooth
 
     @Override
     public boolean hasHandlerForDevice(BluetoothAddress address) {
-        return true;
+        return handlerPresent;
     }
 }

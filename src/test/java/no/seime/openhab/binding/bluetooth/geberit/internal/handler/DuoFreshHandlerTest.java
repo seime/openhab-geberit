@@ -331,4 +331,23 @@ class DuoFreshHandlerTest {
         assertEquals(ThingStatusDetail.CONFIGURATION_ERROR, handler.getThing().getStatusInfo().getStatusDetail());
         assertEquals(0, device.getConnectCount());
     }
+
+    @Test
+    void whenThingIsDisposedWhileConnectingThenNoStatusIsUpdatedAfterDispose() throws InterruptedException {
+        // Arrange
+        CountDownLatch gate = new CountDownLatch(1);
+        device.setConnectGate(gate);
+        handler.initialize();
+        waitUntil(() -> device.getConnectCount() == 1, "connect attempt");
+
+        // Act: dispose interrupts the blocked connect, which then fails
+        handler.dispose();
+        int updatesAtDispose = callback.history.size();
+        gate.countDown();
+        // longer than the handshake step timeout of the test timings, after which the old code set OFFLINE
+        TimeUnit.SECONDS.sleep(2);
+
+        // Assert
+        assertEquals(updatesAtDispose, callback.history.size(), "status updated after dispose: " + callback.history);
+    }
 }
