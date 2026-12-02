@@ -130,6 +130,7 @@ class DeviceMaintenanceTest {
                 .build();
         DuoFreshHandler result = new DuoFreshHandler(thing);
         result.setTimings(FAST, Duration.ofMillis(200));
+        result.setGraceTimings(Duration.ofSeconds(1), Duration.ofMillis(50));
         result.setClock(Clock.fixed(NOW, ZoneOffset.UTC));
         result.setCallback(callback);
         return result;

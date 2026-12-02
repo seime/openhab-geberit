@@ -21,7 +21,7 @@ Constraints from the openHAB Bluetooth API:
 - Encryption, link sequence numbers and enqueueing to the writer happen under one session lock, so the AES-CTR key stream and the sequence numbers stay in send order.
 - Incoming notifications are parsed on the notification thread without blocking: link decoding, decryption and inner framing run there, and complete frames are put on a queue (handshake messages) or handed to the Ble20 client (responses and notifications). Acknowledgements (RR) are enqueued to the writer.
 - The Ble20 client allows one outstanding request at a time (request lock). The requesting thread waits on a response queue with a deadline.
-- Session setup, polling and reconnect run on the handler's `scheduler`. Reconnect is a one-shot task scheduled 10 s after a failure.
+- Session setup, polling and reconnect run on the handler's `scheduler`. Reconnect is a one-shot task scheduled 10 s after a failure, or 2 s within the 45 s grace period of ADR-004; the grace period ends with a one-shot task as well. Within the grace period the Thing can stay ONLINE without a session.
 
 ```mermaid
 sequenceDiagram

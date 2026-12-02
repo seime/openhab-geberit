@@ -49,6 +49,10 @@ Modules that already have a Thing are not contacted by discovery.
 The device accepts only one Bluetooth connection at a time: while the Thing is enabled, or for a few seconds while discovery reads the identity, the official Geberit app cannot connect.
 Disable the Thing to use the app.
 
+Bluetooth connections through a proxy drop now and then.
+The binding then reconnects at once and keeps the Thing ONLINE, as long as the connection is back within 45 seconds; commands sent during that time are ignored.
+Only after 45 seconds without a connection, and once a connection attempt still running then has failed, does the Thing go OFFLINE.
+
 ## Thing Configuration
 
 | Parameter | Description | Default |

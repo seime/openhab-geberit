@@ -79,6 +79,8 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
     private static final Duration SERVICE_DISCOVERY_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration NOTIFY_ENABLE_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration DEFAULT_RECONNECT_DELAY = Duration.ofSeconds(10);
+    private static final Duration DEFAULT_GRACE_PERIOD = Duration.ofSeconds(45);
+    private static final Duration DEFAULT_GRACE_RETRY_DELAY = Duration.ofSeconds(2);
     private static final Duration JOIN_PROGRESS_TIMEOUT = Duration.ofSeconds(15);
     private static final String VENDOR = "Geberit";
     private static final int VARIANT_MANUAL = 0;
@@ -90,11 +92,19 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
     private GeberitConfiguration config = new GeberitConfiguration();
     private GeberitSession.Timeouts timeouts = GeberitSession.Timeouts.DEFAULT;
     private Duration reconnectDelay = DEFAULT_RECONNECT_DELAY;
+    private Duration gracePeriod = DEFAULT_GRACE_PERIOD;
+    private Duration graceRetryDelay = DEFAULT_GRACE_RETRY_DELAY;
     private Duration joinProgressTimeout = JOIN_PROGRESS_TIMEOUT;
     private Clock clock = Clock.systemUTC();
 
     private @Nullable ScheduledFuture<?> connectJob;
     private @Nullable ScheduledFuture<?> pollJob;
+    private @Nullable ScheduledFuture<?> graceJob;
+    private volatile boolean inGrace;
+    private volatile boolean sessionEstablished;
+    /** Set once the device answered in the current session; only such a session earns a reconnect grace period. */
+    private volatile boolean sessionProven;
+    private volatile @Nullable String lastFailure;
     private volatile @Nullable GeberitSession session;
     private volatile Map<Integer, InventoryEntry> inventory = Map.of();
     private final Map<Integer, byte[]> lastValues = new ConcurrentHashMap<>();
@@ -117,6 +127,14 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
         this.timeouts = timeouts;
         this.reconnectDelay = reconnectDelay;
         this.joinProgressTimeout = timeouts.request();
+    }
+
+    /**
+     * Overrides the reconnect grace period and the retry delay within it; for tests.
+     */
+    void setGraceTimings(Duration gracePeriod, Duration graceRetryDelay) {
+        this.gracePeriod = gracePeriod;
+        this.graceRetryDelay = graceRetryDelay;
     }
 
     /**
@@ -155,6 +173,7 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
             updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.BRIDGE_OFFLINE);
             return;
         }
+        startGrace(null);
         scheduleConnect(Duration.ZERO);
     }
 
@@ -163,6 +182,7 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
         synchronized (lifecycleLock) {
             disposed = true;
             cancelConnectJob();
+            endGrace();
         }
         closeSession();
         super.dispose();
@@ -174,11 +194,13 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
             ThingStatusInfo own = getThing().getStatusInfo();
             if (own.getStatus() == ThingStatus.OFFLINE && own.getStatusDetail() == ThingStatusDetail.BRIDGE_OFFLINE) {
                 updateStatus(ThingStatus.UNKNOWN);
+                startGrace(null);
                 scheduleConnect(Duration.ZERO);
             }
         } else if (bridgeStatusInfo.getStatus() == ThingStatus.OFFLINE) {
             synchronized (lifecycleLock) {
                 cancelConnectJob();
+                endGrace();
             }
             closeSession();
             updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.BRIDGE_OFFLINE);
@@ -241,12 +263,9 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
         if (connectionNotification.getConnectionState() == ConnectionState.DISCONNECTED) {
             GeberitSession current = session;
             if (current != null) {
+                boolean proven = sessionProven;
                 closeSession();
-                if (!disposed && !stopped) {
-                    logFailure("Connection to {} lost", address);
-                    updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, "Connection lost");
-                    scheduleConnect(reconnectDelay);
-                }
+                reconnectWithinGracePeriod("Connection lost", proven);
             }
         }
     }
@@ -348,24 +367,26 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
         boolean retry = false;
         try {
             if (!isBridgeOnline()) {
+                endGrace();
                 updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.BRIDGE_OFFLINE);
                 return;
             }
             establishSession();
         } catch (UnsupportedDeviceException e) {
             stopped = true;
+            endGrace();
             closeSessionAndDisconnect();
             updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, e.getMessage());
         } catch (JoinRejectedException e) {
             // no reconnect until the configuration changes, which re-initializes the Thing
             stopped = true;
+            endGrace();
             closeSessionAndDisconnect();
             logFailure("Join of {} rejected: {}", address, e.getMessage());
             updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, e.getMessage());
         } catch (GeberitProtocolException e) {
             closeSessionAndDisconnect();
-            logFailure("Session setup with {} failed: {}", address, e.getMessage());
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            onSetupFailure("Session setup with {} failed: {}", e.getMessage());
             retry = true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -373,7 +394,7 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
         } catch (RuntimeException e) {
             logger.warn("Unexpected error during session setup with {}", address, e);
             closeSessionAndDisconnect();
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            onSetupFailure("Session setup with {} failed: {}", e.getMessage());
             retry = true;
         } finally {
             synchronized (lifecycleLock) {
@@ -382,7 +403,97 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
             }
         }
         if (retry) {
-            scheduleConnect(reconnectDelay);
+            scheduleConnect(inGrace ? graceRetryDelay : reconnectDelay);
+        }
+    }
+
+    /**
+     * Records a failed connection attempt; the Thing only goes OFFLINE when no grace period is running.
+     */
+    private void onSetupFailure(String message, @Nullable String reason) {
+        String text = reason != null ? reason : "Session setup failed";
+        lastFailure = text;
+        if (inGrace) {
+            logger.debug(message + ", retrying", address, text);
+        } else {
+            logFailure(message, address, text);
+            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, text);
+        }
+    }
+
+    /**
+     * Reconnects after an unexpected loss of the session without changing the Thing status, unless no session is
+     * established within the grace period. Short Bluetooth link drops (supervision timeouts at the proxy) are thereby
+     * not visible as OFFLINE. A session in which the device never answered gets no grace period, so a device that
+     * connects but does not answer still goes OFFLINE.
+     *
+     * @param proven whether the device answered in the lost session
+     */
+    private void reconnectWithinGracePeriod(String reason, boolean proven) {
+        if (disposed || stopped) {
+            return;
+        }
+        if (proven) {
+            logger.debug("Connection to {} lost ({}), reconnecting", address, reason);
+            startGrace(reason);
+        } else if (!inGrace) {
+            // the session failed before the device answered once, e.g. a device that connects but never answers
+            lastFailure = reason;
+            logFailure("Connection to {} lost: {}", address, reason);
+            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, reason);
+        }
+        scheduleConnect(inGrace ? graceRetryDelay : reconnectDelay);
+    }
+
+    /**
+     * @param reason status text if the grace period ends before an attempt failed; {@code null} for a generic text
+     */
+    private void startGrace(@Nullable String reason) {
+        synchronized (lifecycleLock) {
+            if (disposed || stopped || inGrace) {
+                return;
+            }
+            inGrace = true;
+            lastFailure = reason;
+            graceJob = scheduler.schedule(this::expireGrace, gracePeriod.toMillis(), TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private void endGrace() {
+        synchronized (lifecycleLock) {
+            inGrace = false;
+            ScheduledFuture<?> job = graceJob;
+            if (job != null) {
+                job.cancel(false);
+                graceJob = null;
+            }
+        }
+    }
+
+    private void expireGrace() {
+        String reason;
+        synchronized (lifecycleLock) {
+            if (!inGrace) {
+                // a session was established in the meantime
+                return;
+            }
+            inGrace = false;
+            graceJob = null;
+            if (disposed || stopped || connecting) {
+                // a running attempt sets the status itself: ONLINE on success, OFFLINE with its error on failure
+                return;
+            }
+            String failure = lastFailure;
+            reason = failure != null ? failure : "No connection within " + gracePeriod.toSeconds() + " s";
+        }
+        if (sessionEstablished) {
+            return;
+        }
+        logFailure("No session with {} within {} s: {}", address, gracePeriod.toSeconds(), reason);
+        updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, reason);
+        if (sessionEstablished) {
+            // a session setup completed concurrently and its ONLINE may have been overwritten
+            updateStatus(ThingStatus.ONLINE);
         }
     }
 
@@ -421,6 +532,9 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
         newSession.getClient().setNotificationListener(this::onDataPointNotification);
 
         failureLogged = false;
+        sessionProven = false;
+        sessionEstablished = true;
+        endGrace();
         logger.debug("Session with {} established, {} data points in inventory", address, info.inventory().size());
         updateStatus(ThingStatus.ONLINE);
         startPolling();
@@ -503,6 +617,7 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
                 handleConnectionLost("No answer from device");
                 return;
             }
+            sessionProven = true;
             if (!dataPointNotificationsEnabled) {
                 enableDataPointNotifications(current.getClient());
                 dataPointNotificationsEnabled = true;
@@ -587,6 +702,7 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
         if (address.hasInstance() && address.instance() != 0) {
             return;
         }
+        sessionProven = true;
         byte[] previous = lastValues.put(address.dataPoint(), value);
         if (previous == null || !Arrays.equals(previous, value)) {
             // the device repeats unchanged values several times per second, e.g. the ambient light
@@ -665,12 +781,9 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
     }
 
     private void handleConnectionLost(String reason) {
+        boolean proven = sessionProven;
         closeSessionAndDisconnect();
-        if (!disposed && !stopped) {
-            logFailure("Connection to {} lost: {}", address, reason);
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, reason);
-            scheduleConnect(reconnectDelay);
-        }
+        reconnectWithinGracePeriod(reason, proven);
     }
 
     private void logDeviceInfo(BluetoothDevice dev) {
@@ -755,6 +868,8 @@ public class DuoFreshHandler extends BeaconBluetoothHandler {
         synchronized (lifecycleLock) {
             cancelPollJob();
         }
+        sessionEstablished = false;
+        sessionProven = false;
         GeberitSession current = session;
         session = null;
         if (current != null) {

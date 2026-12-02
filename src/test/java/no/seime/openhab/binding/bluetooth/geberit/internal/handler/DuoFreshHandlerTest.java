@@ -61,6 +61,8 @@ class DuoFreshHandlerTest {
     private static final GeberitSession.Timeouts FAST = new GeberitSession.Timeouts(Duration.ofMillis(500),
             Duration.ofMillis(500), Duration.ofSeconds(2));
     private static final Duration RECONNECT_DELAY = Duration.ofMillis(200);
+    private static final Duration GRACE_PERIOD = Duration.ofSeconds(1);
+    private static final Duration GRACE_RETRY_DELAY = Duration.ofMillis(50);
     private static final long PRODUCTION_DATE_EPOCH = 1_700_000_000L; // 2023-11-14
 
     private final RecordingCallback callback = new RecordingCallback();
@@ -96,6 +98,7 @@ class DuoFreshHandlerTest {
                 .build();
         DuoFreshHandler result = new DuoFreshHandler(thing);
         result.setTimings(FAST, RECONNECT_DELAY);
+        result.setGraceTimings(GRACE_PERIOD, GRACE_RETRY_DELAY);
         result.setCallback(callback);
         return result;
     }
@@ -141,6 +144,14 @@ class DuoFreshHandlerTest {
             }
             TimeUnit.MILLISECONDS.sleep(20);
         }
+    }
+
+    /**
+     * Gives the first poll cycle, which starts right after ONLINE, time to finish; only a session in which the device
+     * answered earns a reconnect grace period.
+     */
+    private static void waitForFirstPoll() throws InterruptedException {
+        TimeUnit.MILLISECONDS.sleep(200);
     }
 
     private boolean historyContains(ThingStatus status, ThingStatusDetail detail) {
@@ -281,18 +292,113 @@ class DuoFreshHandlerTest {
     }
 
     @Test
-    void whenConnectionIsLostThenThingGoesOfflineAndComesBack() throws InterruptedException {
+    void whenConnectionIsLostBrieflyThenThingStaysOnline() throws InterruptedException {
         // Arrange
         handler.initialize();
         callback.waitForOnline();
+        waitForFirstPoll();
+        int connects = device.getConnectCount();
         callback.history.clear();
 
         // Act
         device.dropConnection();
 
         // Assert
+        waitUntil(() -> device.getConnectCount() > connects, "reconnect");
+        waitUntil(() -> historyContains(ThingStatus.ONLINE, ThingStatusDetail.NONE), "session re-established");
+        TimeUnit.MILLISECONDS.sleep(GRACE_PERIOD.toMillis() + 200);
+        assertFalse(historyContains(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR),
+                "went OFFLINE: " + callback.history);
+        assertEquals(ThingStatus.ONLINE, handler.getThing().getStatus());
+    }
+
+    @Test
+    void whenConnectionStaysLostThenThingGoesOfflineAfterGracePeriodAndComesBack() throws InterruptedException {
+        // Arrange
+        handler.initialize();
+        callback.waitForOnline();
+        waitForFirstPoll();
+        callback.history.clear();
+        device.setReachable(false);
+
+        // Act
+        long lostAt = System.nanoTime();
+        device.dropConnection();
+
+        // Assert
         waitUntil(() -> historyContains(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR), "OFFLINE");
-        waitUntil(() -> historyContains(ThingStatus.ONLINE, ThingStatusDetail.NONE), "ONLINE again");
+        assertTrue(System.nanoTime() - lostAt >= GRACE_PERIOD.toNanos() - TimeUnit.MILLISECONDS.toNanos(50),
+                "OFFLINE before the grace period ended");
+        assertTrue(callback.history.stream().anyMatch(s -> "Failed to start connecting".equals(s.getDescription())
+                || "Connection lost".equals(s.getDescription())), "status text: " + callback.history);
+        device.setReachable(true);
+        waitUntil(() -> handler.getThing().getStatus() == ThingStatus.ONLINE, "ONLINE again");
+    }
+
+    @Test
+    void whenFirstConnectFailsBrieflyThenThingStaysUnknownUntilOnline() throws InterruptedException {
+        // Arrange
+        device.setReachable(false);
+
+        // Act
+        handler.initialize();
+        waitUntil(() -> device.getConnectCount() >= 2, "two connection attempts");
+        device.setReachable(true);
+
+        // Assert
+        waitUntil(() -> handler.getThing().getStatus() == ThingStatus.ONLINE, "ONLINE");
+        assertFalse(callback.history.stream().anyMatch(s -> s.getStatus() == ThingStatus.OFFLINE),
+                "went OFFLINE: " + callback.history);
+    }
+
+    @Test
+    void whenAttemptIsStillRunningAtEndOfGracePeriodThenItsOutcomeSetsTheStatus() throws InterruptedException {
+        // Arrange
+        CountDownLatch gate = new CountDownLatch(1);
+        device.setConnectGate(gate);
+        handler.initialize();
+        waitUntil(() -> device.getConnectCount() == 1, "connect attempt");
+
+        // Act
+        TimeUnit.MILLISECONDS.sleep(GRACE_PERIOD.toMillis() + 300);
+        boolean offlineWhileConnecting = callback.history.stream().anyMatch(s -> s.getStatus() == ThingStatus.OFFLINE);
+        gate.countDown();
+
+        // Assert
+        assertFalse(offlineWhileConnecting, "went OFFLINE during a running attempt: " + callback.history);
+        waitUntil(() -> handler.getThing().getStatus() == ThingStatus.ONLINE, "ONLINE");
+        assertFalse(callback.history.stream().anyMatch(s -> s.getStatus() == ThingStatus.OFFLINE),
+                "went OFFLINE: " + callback.history);
+    }
+
+    @Test
+    void whenGracePeriodEndsThenStatusTextIsTheLastError() throws InterruptedException {
+        device.setReachable(false);
+
+        handler.initialize();
+
+        waitUntil(() -> historyContains(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR), "OFFLINE");
+        assertEquals("Failed to start connecting", handler.getThing().getStatusInfo().getDescription());
+    }
+
+    @Test
+    void whenThingIsDisposedDuringGracePeriodThenNoStatusIsUpdatedAfterDispose() throws InterruptedException {
+        // Arrange
+        handler.initialize();
+        callback.waitForOnline();
+        waitForFirstPoll();
+        device.setReachable(false);
+        device.dropConnection();
+        waitUntil(() -> handler.getThing().getStatus() == ThingStatus.ONLINE && device.getConnectCount() >= 2,
+                "reconnect attempt within grace period");
+
+        // Act
+        handler.dispose();
+        int updatesAtDispose = callback.history.size();
+        TimeUnit.MILLISECONDS.sleep(GRACE_PERIOD.toMillis() + 500);
+
+        // Assert
+        assertEquals(updatesAtDispose, callback.history.size(), "status updated after dispose: " + callback.history);
     }
 
     @Test
@@ -301,7 +407,10 @@ class DuoFreshHandlerTest {
 
         handler.initialize();
 
-        waitUntil(() -> device.getConnectCount() >= 3, "three connection attempts");
+        waitUntil(() -> historyContains(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR),
+                "OFFLINE after the grace period");
+        int connects = device.getConnectCount();
+        waitUntil(() -> device.getConnectCount() >= connects + 2, "repeated connection attempts");
         assertEquals(ThingStatusDetail.COMMUNICATION_ERROR, handler.getThing().getStatusInfo().getStatusDetail());
     }
 

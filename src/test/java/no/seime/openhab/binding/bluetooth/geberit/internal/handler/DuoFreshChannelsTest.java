@@ -137,6 +137,7 @@ class DuoFreshChannelsTest {
                 .build();
         DuoFreshHandler result = new DuoFreshHandler(thing);
         result.setTimings(FAST, Duration.ofMillis(200));
+        result.setGraceTimings(Duration.ofSeconds(1), Duration.ofMillis(50));
         result.setPollIntervalOverride(POLL_INTERVAL);
         result.setCallback(callback);
         return result;
